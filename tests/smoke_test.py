@@ -126,6 +126,22 @@ req("POST", "/api/subtitles", {"start": 2, "end": 8, "text": "A"})
 check("首尾相接不算重叠(201)", req("POST", "/api/subtitles", {"start": 8, "end": 10, "text": "B"})[0] == 201)
 req("POST", "/api/subtitles/1/revoke")
 check("已撤下时段可复用(201)", req("POST", "/api/subtitles", {"start": 3, "end": 5, "text": "C"})[0] == 201)
+
+# 9. 投屏框/超限状态上报：导播 /api/state 可见；重置清空
+code, r = req("POST", "/api/screen/status", {
+    "box": {"x": 2, "y": 71, "w": 70, "h": 25},
+    "current_id": 3, "shown_id": None, "font_size": None, "blocked_ids": [3]})
+check("投屏状态上报 200", code == 200 and r.get("ok") is True)
+_, st = req("GET", "/api/state")
+ss = st.get("screen_status") or {}
+check("/api/state 含投屏框与超限 id",
+      ss.get("blocked_ids") == [3] and (ss.get("box") or {}).get("w") == 70.0, str(ss))
+bad, _ = req("POST", "/api/screen/status", {"box": {"x": 200, "y": 0, "w": 70, "h": 25}})
+_, st = req("GET", "/api/state")
+check("非法百分比被丢弃为 box=null", (st["screen_status"] or {}).get("box") is None)
+req("POST", "/api/reset")
+_, st = req("GET", "/api/state")
+check("重置清空 screen_status", st.get("screen_status") is None)
 req("POST", "/api/reset")
 
 print("== " + ("全部通过" if not FAILED else f"{len(FAILED)} 项失败: {FAILED}") + " ==")

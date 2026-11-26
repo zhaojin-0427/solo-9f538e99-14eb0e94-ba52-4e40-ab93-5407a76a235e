@@ -28,18 +28,41 @@ python app/app.py          # 或 gunicorn --workers 1 --threads 16 --chdir app a
 - **确认**：投屏清除后 `POST /api/subtitles/<id>/ack`，服务端收到确认即转「已撤下」；若无确认（投屏掉线），旧许可全部到期后自动转「已撤下」（惰性结算）。
 - **不复播**：「撤下中/已撤下」字幕永不再发许可；投屏端用墓碑集合拦截晚到的旧响应；重连只会在许可未到期时收到清除通知，不会复活字幕。重复确认幂等。
 
+## 字幕框 / 手语窗 / 自适应字号
+
+字幕需要给手语窗留出位置。投屏页左上角「投屏操作区」用**窗口百分比**设置字幕框的左 X、上 Y、宽 W、高 H（另有一个可调整的手语窗参考框；默认 `字幕框 X2 Y71 W70 H25`、`手语窗 X74 Y60 W24 H36`，两者不重叠）。配置保存在浏览器 `localStorage`，也可用 `/screen?x=&y=&w=&h=` 指定。
+
+排版规则（`app/static/fit_logic.js`，纯逻辑可在 node 测试）：
+
+- 每条字幕**上屏时**，用投屏页真实字体（Canvas 按 `#subtitle` 的 `font-family/font-weight` 度量，并用真实 DOM `scrollWidth/Height` 兜底）求 **24～72px 内能完整排下的最大整数字号**。
+- **最多两行**；文本里的 `\n` 显式换行原样保留并计入行数；英文单词、数字/下划线标识符整体换行，**不会从中间拆开**；CJK 逐字换行。
+- **黏滞字号**：窗口缩放或字幕框变动时，只对「正在播的这一条」重算——当前字号在新框里仍排得下就维持原字号（避免拖框时字号来回跳）；放不下才缩到当前可用的最大整数字号（只缩不自动回弹）。
+- **超限清屏**：24px 仍排不下时清空投屏文本，投屏操作区红色警报与导播台顶部横幅/表格「超限」标记都会指出是哪一条（投屏经 `POST /api/screen/status` 上报 `blocked_ids`，导播 `GET /api/state` 的 `screen_status` 可见）。
+- **恢复闸门**：框再次放大后排得下，也只有在该条仍处于播出时段（`start ≤ elapsed < end`）**且许可未到期**时才恢复；否则保持清屏。
+- 设框、拖百分比、缩放窗口期间，预取（许可）与 100ms 播出时钟滴答都是独立定时器，照常运行，不会暂停。
+- 操作区自带「快速试播」：未开播会自动开播，在当前时刻 +0.4s 插入一条，方便直接试长单词/改框。
+
+> 备注：基线版本服务端预取下发的是 `license_expiry`（snake_case），而投屏逻辑只读 `licenseExpiry`，导致真实浏览器里许可到期判断失效（Node 测试用 camelCase 夹具未暴露）。现 `screen_logic.js` 两种字段都兼容，并补了 snake_case 到期回归测试。
+
 ## 测试
 
 ```bash
-# 服务端协议冒烟测试（约 25 秒，模拟导播+投屏全流程）
+# 服务端协议冒烟测试（约 25 秒，模拟导播+投屏全流程，含投屏状态上报校验）
 python3 tests/smoke_test.py http://localhost:8000
 
 # 投屏端缓存/许可逻辑测试
 node tests/screen_logic_test.js
 
+# 字幕排版/自适应字号纯逻辑测试（换行、不拆英文词、24~72 整数、黏滞、超限）
+node tests/fit_logic_test.js
+
 # 容器内跑冒烟测试
 docker compose --profile test up --build --abort-on-container-exit smoke
 ```
+
+### 已做的真实浏览器实测（开发环境）
+
+用 Puppeteer + 无头 Chromium（文泉驿正黑 CJK 字体）做了真实浏览器实测：同一套 37 项断言在 Flask 开发服务器和 gunicorn（即 Docker CMD 的单 worker 多线程方式）上均全部通过；另有 5 项真实键盘键入百分比框的检查通过。覆盖：常规上屏字号/百分比几何、**播到一半只改位置字号不变**、连续缩框字号下降、再放宽不回弹、窗口 resize、**34 字符长英文词宽框完整显示（默认框 61px、W72% 框 63px）/ 窄框超限清屏 / 操作区与导播行标记 / 放宽恢复**、时段结束后不恢复、模拟掉线许可到期后不恢复、重连拿新许可后恢复、设框期间时钟与预取继续、真实字体双行行盒数、全程无页面报错。脚本在仓库外的临时目录（`/tmp/browsertest/e2e.js`、`input-real2.js`），截图 `/tmp/shots/`。
 
 ## 演示断线撤字幕
 
@@ -52,12 +75,14 @@ docker compose --profile test up --build --abort-on-container-exit smoke
 ## 目录
 
 ```
-app/app.py                 Flask 后端（状态机 + 许可发放 + 惰性到期结算）
-app/templates/director.html 导播页
-app/templates/screen.html   投屏页
+app/app.py                 Flask 后端（状态机 + 许可发放 + 惰性到期结算 + 投屏排版状态上报）
+app/templates/director.html 导播页（含投屏超限横幅/行标记）
+app/templates/screen.html   投屏页（百分比字幕框/手语窗 + 真实字体拟合 + 操作区）
 app/static/screen_logic.js  投屏端缓存/许可纯逻辑（页面与 node 测试共用）
+app/static/fit_logic.js     字幕换行/24~72 自适应/黏滞字号纯逻辑（页面与 node 测试共用）
 tests/smoke_test.py         服务端端到端冒烟测试
 tests/screen_logic_test.js  投屏端逻辑测试
+tests/fit_logic_test.js     排版/字号逻辑测试
 ```
 
 ## 已知限制

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>导播台 · 字幕</title>
 <style>
   body { font-family: "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; margin: 24px; color: #222; }
@@ -22,6 +23,17 @@
   .b-wait { background: #e8ecff; } .b-play { background: #d4f5d4; }
   .b-ing  { background: #fff0c2; } .b-done { background: #eee; color: #888; }
   .b-fin  { background: #f0f0f0; color: #999; }
+  .b-over { background: #ffd9d6; color: #b00020; font-weight: 700; }
+  tr.over-limit { background: #fff3f2; }
+  tr.over-limit td { border-color: #f0b8b3; }
+  .over-mark { color: #c00; font-size: 12px; font-weight: 700; margin-right: 6px; white-space: nowrap; }
+  #fitBanner {
+    display: none; margin: 0 0 14px; padding: 10px 14px; border-radius: 8px;
+    background: #ffd9d6; border: 1px solid #e06a5f; color: #7a1410; font-size: 14px;
+  }
+  #fitBanner.show { display: block; }
+  #fitBanner code { background: rgba(0,0,0,.08); padding: 1px 5px; border-radius: 4px; }
+  #fitMeta { font-size: 12px; color: #777; margin-left: 10px; }
   #events { margin-top: 18px; font: 12px/1.7 monospace; color: #555; }
   #events div { border-bottom: 1px dashed #eee; }
   a { color: #36c; }
@@ -35,7 +47,10 @@
   <span id="screen" class="pill gray">投屏离线</span>
   <button id="btnStart">开播</button>
   <button id="btnReset">重置</button>
+  <span id="fitMeta"></span>
 </div>
+
+<div id="fitBanner" role="alert"></div>
 
 <div class="bar">
   <b>录入字幕</b>
@@ -64,6 +79,8 @@
   var elScreen = document.getElementById("screen");
   var elEvents = document.getElementById("events");
   var btnStart = document.getElementById("btnStart");
+  var elFitBanner = document.getElementById("fitBanner");
+  var elFitMeta = document.getElementById("fitMeta");
 
   function post(url, body) {
     return fetch(url, {
@@ -89,13 +106,50 @@
       elScreen.className = "pill " + (st.screen_online ? "green" : "red");
       btnStart.disabled = st.started;
 
+      // 投屏端实际上报的排版/超限状态（超过 6s 未心跳视为操作区已关闭）
+      var ss = st.screen_status;
+      var ssFresh = !!(ss && ss.age <= 6);
+      var blocked = ssFresh ? (ss.blocked_ids || []) : [];
+      var blockedSet = {};
+      blocked.forEach(function (id) { blockedSet[id] = true; });
+
+      if (ssFresh && ss.box) {
+        elFitMeta.textContent = "投屏字幕框 X" + ss.box.x + "% Y" + ss.box.y +
+          "% W" + ss.box.w + "% H" + ss.box.h + "%" +
+          (ss.font_size ? " · 字号 " + ss.font_size + "px" : "");
+      } else {
+        elFitMeta.textContent = "";
+      }
+
+      if (blocked.length) {
+        var byId = {};
+        st.subtitles.forEach(function (s) { byId[s.id] = s; });
+        var items = blocked.map(function (id) {
+          var s = byId[id];
+          return "<li>字幕 <code>#" + id + "</code>" +
+            (s ? "「" + escapeHtml(s.text.slice(0, 40)) + "」" : "") +
+            " 在当前投屏字幕框内 24px 仍排不下，投屏已暂时清屏；" +
+            "调大字幕框后，仅在该条仍处于播出时段且许可有效时恢复。</li>";
+        }).join("");
+        elFitBanner.className = "show";
+        elFitBanner.innerHTML = "<b>⚠ 投屏字幕超限：</b><ul style='margin:6px 0 0 18px;padding:0'>" +
+          items + "</ul>";
+      } else {
+        elFitBanner.className = "";
+        elFitBanner.innerHTML = "";
+      }
+
       elRows.innerHTML = st.subtitles.map(function (s) {
         var canRevoke = s.status === "scheduled" && !s.finished;
-        return "<tr><td>" + s.id + "</td><td>" + s.start + " – " + s.end + "</td><td>" +
-          escapeHtml(s.text) + "</td><td>" + statusBadge(s) + "</td><td>" +
+        var over = !!blockedSet[s.id];
+        var status = statusBadge(s) + (over ? ' <span class="badge b-over">投屏超限·已清屏</span>' : "");
+        var op = (over ? '<span class="over-mark" data-overflow-mark="' + s.id + '">⚠ 超限</span>' : "") +
+          (canRevoke ? '<button data-revoke="' + s.id + '">撤下</button>' : "");
+        return '<tr data-sub-id="' + s.id + '"' + (over ? ' class="over-limit" data-overflow="1"' : "") +
+          "><td>" + s.id + "</td><td>" + s.start + " – " + s.end + "</td><td>" +
+          escapeHtml(s.text) + "</td><td>" + status + "</td><td>" +
           (s.license_remaining > 0 ? s.license_remaining.toFixed(1) + "s" : "—") + "</td><td>" +
-          (canRevoke ? '<button data-revoke="' + s.id + '">撤下</button>' : "") +
-          "</td></tr>";
+          op + "</td></tr>";
       }).join("");
 
       elEvents.innerHTML = "<b>事件</b>" + st.events.map(function (e) {

@@ -3,39 +3,141 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>投屏 · 字幕</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; }
-  #stage {
-    position: fixed; inset: 0; display: flex; align-items: flex-end; justify-content: center;
-    padding-bottom: 8vh; box-sizing: border-box;
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+
+  /* 字幕框：位置/宽高全部由投屏操作区按“窗口百分比”写入内联样式 */
+  #subtitleBox {
+    position: fixed; box-sizing: border-box; z-index: 5;
+    padding: 4px 10px; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #subtitleBox[data-state="blocked"] { background: rgba(255, 40, 30, 0.10); }
+  body.guides #subtitleBox {
+    outline: 2px dashed #ffd400; outline-offset: -2px;
+    background: rgba(255, 212, 0, 0.07);
+  }
+  body.guides #subtitleBox::before {
+    content: "字幕框 " attr(data-geo);
+    position: absolute; top: -20px; left: -2px;
+    font: 12px/1.4 monospace; color: #ffd400; white-space: nowrap;
+    text-shadow: 0 1px 2px #000;
   }
   #subtitle {
-    font-family: "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
-    font-size: 5.5vw; font-weight: 700; color: #fff; text-align: center;
+    margin: 0; width: 100%;
+    font-family: "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", "WenQuanYi Zen Hei", sans-serif;
+    font-size: 48px; font-weight: 700; color: #fff; text-align: center;
     text-shadow: 0 0 6px #000, 0 2px 4px #000, -1px -1px 0 #000, 1px 1px 0 #000;
-    max-width: 90vw; line-height: 1.3; white-space: pre-wrap;
+    line-height: 1.3; white-space: pre;
   }
+
+  /* 手语窗预留区：字幕框默认几何与其错开 */
+  #signWindow {
+    position: fixed; z-index: 4; box-sizing: border-box;
+    display: flex; align-items: flex-end; justify-content: center;
+    border-radius: 8px;
+  }
+  body.guides #signWindow {
+    border: 2px dashed rgba(120, 200, 255, .6);
+    background: rgba(80, 160, 255, .08);
+  }
+  #signLabel {
+    display: none;
+    color: rgba(190, 224, 255, .9); font: 15px/1 sans-serif;
+    padding: 6px 10px; letter-spacing: 2px;
+  }
+  body.guides #signLabel { display: block; }
+
   #standby {
-    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    position: fixed; inset: 0; z-index: 1;
+    display: flex; align-items: center; justify-content: center;
     color: #444; font: 24px/1 sans-serif;
   }
   #hud {
-    position: fixed; top: 8px; right: 10px; z-index: 10;
+    position: fixed; top: 8px; right: 10px; z-index: 40;
     font: 13px/1.6 monospace; color: #ccc; text-align: right;
   }
   #hud .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
   #hud .on  { background: #2ecc40; } #hud .off { background: #ff4136; }
   #hud button { font: 12px monospace; margin-left: 6px; cursor: pointer; }
   #debug {
-    position: fixed; top: 8px; left: 10px; z-index: 10; max-width: 44vw;
+    position: fixed; left: 300px; bottom: 10px; top: auto; z-index: 35; max-width: 46vw;
+    max-height: 46vh; overflow: auto;
     font: 12px/1.5 monospace; color: #9f9; white-space: pre-wrap; display: none;
+    background: rgba(0,0,0,.55); padding: 6px 8px; border-radius: 6px;
   }
+
+  /* 投屏操作区 */
+  #panel {
+    position: fixed; top: 10px; left: 10px; z-index: 50; width: 264px;
+    max-height: calc(100vh - 20px); overflow-y: auto;
+    background: rgba(16, 18, 24, .88); color: #e8e8e8;
+    border: 1px solid #3a3f4b; border-radius: 10px;
+    font: 13px/1.5 "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    box-shadow: 0 8px 28px rgba(0,0,0,.5);
+  }
+  #panelHead {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 12px; border-bottom: 1px solid #333845; position: sticky; top: 0;
+    background: rgba(20, 22, 30, .96); border-radius: 10px 10px 0 0;
+  }
+  #panelHead b { font-size: 14px; }
+  #panelHead button {
+    border: 0; background: #2c3140; color: #ddd; border-radius: 5px;
+    width: 24px; height: 22px; cursor: pointer; font-size: 14px; line-height: 1;
+  }
+  #panelBody { padding: 8px 12px 12px; }
+  #panel.collapsed #panelBody { display: none; }
+  fieldset { border: 1px solid #3a3f4b; border-radius: 8px; margin: 8px 0; padding: 8px; }
+  legend { font-size: 12px; color: #9fb4ff; padding: 0 4px; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .grid4 label { font-size: 11px; color: #aab; display: flex; flex-direction: column; gap: 2px; }
+  .grid4 input { width: 100%; box-sizing: border-box; font: 13px monospace; padding: 3px 4px;
+    background: #11141c; color: #eee; border: 1px solid #444a5a; border-radius: 5px; }
+  #fitReadout { margin-top: 8px; font-size: 12px; color: #9fd0ff; }
+  #fitReadout b { color: #fff; }
+  .row { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .row input[type=text] { flex: 1 1 100%; box-sizing: border-box; font-size: 12px; padding: 5px 7px;
+    background: #11141c; color: #eee; border: 1px solid #444a5a; border-radius: 5px; }
+  .row input[type=number] { width: 56px; font-size: 12px; padding: 4px;
+    background: #11141c; color: #eee; border: 1px solid #444a5a; border-radius: 5px; }
+  .row button, #btnExpand {
+    font-size: 13px; padding: 5px 12px; cursor: pointer; border-radius: 6px;
+    border: 1px solid #5a7; background: #1f6b43; color: #fff;
+  }
+  .row button.secondary { border-color: #556; background: #2c3140; }
+  #trialMsg { font-size: 12px; color: #ffd479; width: 100%; word-break: break-all; }
+  #fitAlert {
+    display: none; margin-top: 8px; padding: 8px; border-radius: 7px;
+    background: #4a1412; border: 1px solid #ff5a4e; color: #ffd7d3; font-size: 12px;
+  }
+  #fitAlert.show { display: block; }
+  #fitAlert .t { font-weight: 700; color: #ff8a80; margin-bottom: 3px; }
+  #fitAlert code { color: #fff; }
+  #fitExpired { display: none; margin-top: 8px; padding: 7px 8px; border-radius: 7px;
+    background: #3a2f10; border: 1px solid #c9a227; color: #ffe9a8; font-size: 12px; }
+  #fitExpired.show { display: block; }
+  #btnExpand { display: none; position: fixed; top: 10px; left: 10px; z-index: 50; }
+  body.panel-collapsed #panel { display: none; }
+  body.panel-collapsed #btnExpand { display: block; }
+  label.chk { font-size: 12px; color: #ccd; display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+  .hint { font-size: 11px; color: #889; margin-top: 6px; }
 </style>
 </head>
-<body>
-<div id="stage"><div id="subtitle"></div></div>
+<body class="guides">
+
+<!-- 手语窗预留区（参考框；真实会场可将手语画面贴到此区域） -->
+<div id="signWindow"><span id="signLabel">手语窗</span></div>
+
+<!-- 字幕框：几何由操作区百分比控制 -->
+<div id="subtitleBox" data-state="empty" data-geo="">
+  <p id="subtitle"></p>
+</div>
+
 <div id="standby">等待开播…</div>
+
 <div id="hud">
   <span><span id="dot" class="dot on"></span><span id="connText">在线</span></span>
   <button id="btnNet">模拟掉线</button>
@@ -43,16 +145,73 @@
 </div>
 <div id="debug"></div>
 
+<!-- 投屏员操作区 -->
+<div id="panel" aria-label="投屏操作区">
+  <div id="panelHead">
+    <b>投屏操作区</b>
+    <button id="btnCollapse" title="收起">–</button>
+  </div>
+  <div id="panelBody">
+    <fieldset>
+      <legend>字幕框位置 / 宽高（占窗口 %）</legend>
+      <div class="grid4">
+        <label>左 X<input id="boxX" type="number" min="0" max="100" step="0.5"></label>
+        <label>上 Y<input id="boxY" type="number" min="0" max="100" step="0.5"></label>
+        <label>宽 W<input id="boxW" type="number" min="1" max="100" step="0.5"></label>
+        <label>高 H<input id="boxH" type="number" min="1" max="100" step="0.5"></label>
+      </div>
+      <div id="fitReadout">当前字号：<b id="fitFont">—</b></div>
+      <div id="fitAlert" role="alert" data-blocked-ids="">
+        <div class="t">⚠ 字幕超限，已暂时清屏</div>
+        <div id="fitAlertText"></div>
+      </div>
+      <div id="fitExpired"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>手语窗预留区（占窗口 %，仅参考）</legend>
+      <div class="grid4">
+        <label>左 X<input id="signX" type="number" min="0" max="100" step="0.5"></label>
+        <label>上 Y<input id="signY" type="number" min="0" max="100" step="0.5"></label>
+        <label>宽 W<input id="signW" type="number" min="1" max="100" step="0.5"></label>
+        <label>高 H<input id="signH" type="number" min="1" max="100" step="0.5"></label>
+      </div>
+      <label class="chk"><input id="chkGuides" type="checkbox" checked> 显示参考框</label>
+    </fieldset>
+
+    <fieldset>
+      <legend>本机快速试播</legend>
+      <div class="row">
+        <input id="trialText" type="text" maxlength="200"
+               value="Supercalifragilisticexpialidocious 超长英文词测试">
+      </div>
+      <div class="row">
+        <label>时长(秒) <input id="trialDur" type="number" min="2" max="60" step="1" value="10"></label>
+        <button id="btnTrial">立即试播一条</button>
+      </div>
+      <div id="trialMsg" class="hint"></div>
+    </fieldset>
+
+    <div class="hint">字号规则：上屏取 24–72px 内完整排下的最大整数；最多两行，保留换行，英文词不拆开。改框时原字号仍排得下则维持，否则只缩到最大可用字号。</div>
+  </div>
+</div>
+<button id="btnExpand">投屏操作区</button>
+
 <script src="/static/screen_logic.js"></script>
+<script src="/static/fit_logic.js"></script>
 <script>
 (function () {
   "use strict";
+
+  /* ---------------- 基础播放器 / 时钟 / 网络（原有逻辑） ---------------- */
   var player = ScreenLogic.createPlayer();
   var clockOffset = 0;          // 服务器时钟 - 本地时钟
   var simulatedOffline = false; // 网页模拟掉线：完全停止请求
   var lastFetchOk = true;
 
   var elSub = document.getElementById("subtitle");
+  var elBox = document.getElementById("subtitleBox");
+  var elSign = document.getElementById("signWindow");
   var elStandby = document.getElementById("standby");
   var elDot = document.getElementById("dot");
   var elConn = document.getElementById("connText");
@@ -68,26 +227,334 @@
       lastFetchOk = true;
       clockOffset = resp.now - Date.now() / 1000;
       var toAck = ScreenLogic.applyPrefetch(player, resp);
-      // 清除该条后立即向服务器确认
       toAck.forEach(function (id) {
         fetch("/api/subtitles/" + id + "/ack", { method: "POST" }).catch(function () {});
       });
+      tick(); // 响应可能改变当前字幕/缓存，立即同步一次排版
     }).catch(function () { lastFetchOk = false; });
   }
 
-  function render() {
-    var cur = ScreenLogic.currentSubtitle(player, serverNow());
-    elSub.textContent = cur ? cur.text : "";
-    elStandby.style.display = (player.broadcastStart === null) ? "flex" : "none";
+  /* ---------------- 字幕框 / 手语窗百分比配置 ---------------- */
+  var STORE_KEY = "subtitle-screen-layout-v1";
+  var DEFAULT_BOX = { x: 2, y: 71, w: 70, h: 25 };
+  var DEFAULT_SIGN = { x: 74, y: 60, w: 24, h: 36 };
 
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function round1(v) { return Math.round(v * 10) / 10; }
+
+  function normRect(r, dft) {
+    r = r || {};
+    // 各边独立按窗口百分比校验；允许框的右/下沿超出窗口（此时按操作员输入为准，
+    // 不回写 X/Y，避免自动化逐字段填值时联动改写）。
+    var x = clamp(isFinite(r.x) ? r.x : dft.x, 0, 100);
+    var y = clamp(isFinite(r.y) ? r.y : dft.y, 0, 100);
+    var w = clamp(isFinite(r.w) ? r.w : dft.w, 1, 100);
+    var h = clamp(isFinite(r.h) ? r.h : dft.h, 1, 100);
+    return { x: round1(x), y: round1(y), w: round1(w), h: round1(h) };
+  }
+
+  function queryRectOverrides() {
+    var q = new URLSearchParams(location.search);
+    var out = {};
+    ["x", "y", "w", "h"].forEach(function (k) {
+      if (q.has(k)) {
+        var v = parseFloat(q.get(k));
+        if (isFinite(v)) out[k] = v;
+      }
+    });
+    return Object.keys(out).length ? out : null;
+  }
+
+  function loadPrefs() {
+    var prefs = {};
+    try { prefs = JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch (e) {}
+    var qp = queryRectOverrides();
+    return {
+      box: normRect(qp ? Object.assign({}, prefs.box || DEFAULT_BOX, qp) : prefs.box, DEFAULT_BOX),
+      sign: normRect(prefs.sign, DEFAULT_SIGN),
+      guides: prefs.guides !== false,
+      collapsed: !!prefs.collapsed
+    };
+  }
+  var prefs = loadPrefs();
+  var box = prefs.box;
+  var sign = prefs.sign;
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        box: box, sign: sign, guides: document.getElementById("chkGuides").checked,
+        collapsed: document.getElementById("panel").classList.contains("collapsed") ||
+                   document.body.classList.contains("panel-collapsed")
+      }));
+    } catch (e) {}
+  }
+
+  var boxInputs = {
+    x: document.getElementById("boxX"), y: document.getElementById("boxY"),
+    w: document.getElementById("boxW"), h: document.getElementById("boxH")
+  };
+  var signInputs = {
+    x: document.getElementById("signX"), y: document.getElementById("signY"),
+    w: document.getElementById("signW"), h: document.getElementById("signH")
+  };
+
+  function writeInputs(inputs, r) {
+    Object.keys(inputs).forEach(function (k) { inputs[k].value = r[k]; });
+  }
+
+  function positionElements() {
+    elBox.style.left = box.x + "%";
+    elBox.style.top = box.y + "%";
+    elBox.style.width = box.w + "%";
+    elBox.style.height = box.h + "%";
+    elBox.setAttribute("data-geo",
+      "X" + box.x + " Y" + box.y + " W" + box.w + " H" + box.h);
+    elSign.style.left = sign.x + "%";
+    elSign.style.top = sign.y + "%";
+    elSign.style.width = sign.w + "%";
+    elSign.style.height = sign.h + "%";
+  }
+
+  function readInputsLive(inputs, cur) {
+    var next = { x: cur.x, y: cur.y, w: cur.w, h: cur.h };
+    Object.keys(inputs).forEach(function (k) {
+      var v = inputs[k].valueAsNumber;
+      if (isFinite(v)) next[k] = v;
+    });
+    // 输入过程中只做宽范围约束，避免把正在键入的数字回写覆盖
+    next.x = clamp(next.x, 0, 100);
+    next.y = clamp(next.y, 0, 100);
+    next.w = clamp(next.w, 0.5, 100);
+    next.h = clamp(next.h, 0.5, 100);
+    return next;
+  }
+
+  function commitRectFromInputs(which) {
+    if (which === "box") {
+      box = normRect(readInputsLive(boxInputs, box), DEFAULT_BOX);
+      writeInputs(boxInputs, box);
+    } else {
+      sign = normRect(readInputsLive(signInputs, sign), DEFAULT_SIGN);
+      writeInputs(signInputs, sign);
+    }
+    positionElements();
+    savePrefs();
+  }
+
+  /* ---------------- 实际字体度量（Canvas，使用投屏页真实字体） ---------------- */
+  var measureCanvas = document.createElement("canvas");
+  var mctx = measureCanvas.getContext("2d");
+  var fontCachePx = null;
+
+  function ensureCanvasFont(px) {
+    if (fontCachePx === px) return;
+    var cs = window.getComputedStyle(elSub);
+    mctx.font = cs.fontStyle + " " + cs.fontWeight + " " + px + "px " + cs.fontFamily;
+    fontCachePx = px;
+  }
+
+  function lineHeightFactor() {
+    var cs = window.getComputedStyle(elSub);
+    var lh = cs.lineHeight;
+    var fs = parseFloat(cs.fontSize) || 48;
+    var m;
+    if (/px$/.test(lh)) return parseFloat(lh) / fs;
+    if ((m = /^[\d.]+$/.exec(lh))) return parseFloat(m[0]);
+    if (/%$/.test(lh)) return parseFloat(lh) / 100;
+    return FitLogic.LINE_HEIGHT_FACTOR;
+  }
+
+  var measurer = {
+    width: function (text, px) {
+      ensureCanvasFont(px);
+      return mctx.measureText(text).width;
+    },
+    lineHeightPx: function (px) { return px * lineHeightFactor(); }
+  };
+
+  function availableSize() {
+    var cs = window.getComputedStyle(elBox);
+    var w = elBox.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    var h = elBox.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    return { w: Math.max(0, w), h: Math.max(0, h) };
+  }
+
+  function domOverflows(avail) {
+    // 读取 scroll* 强制同步排版，作为 Canvas 度量之外的真实 DOM 保险
+    return elSub.scrollWidth > avail.w + 1 || elSub.scrollHeight > avail.h + 1;
+  }
+
+  /* ---------------- 当前字幕的排版状态机（黏滞字号 / 超限清屏） ---------------- */
+  var view = {
+    id: null,          // 当前处于时段内且许可有效的字幕 id
+    fontPx: null,      // 该条当前实际上屏字号（黏滞基准）
+    shownId: null,     // 已渲染上屏的 id
+    blockedId: null    // 24px 仍排不下、被暂时清屏的 id
+  };
+  var expiredNote = null; // 超限期间时段/许可失效的最近一条提示
+
+  var elFitFont = document.getElementById("fitFont");
+  var elAlert = document.getElementById("fitAlert");
+  var elAlertText = document.getElementById("fitAlertText");
+  var elExpired = document.getElementById("fitExpired");
+
+  function truncate(t, n) {
+    t = String(t);
+    return t.length > n ? t.slice(0, n) + "…" : t;
+  }
+
+  function updatePanel(cur, now) {
+    if (view.blockedId != null) {
+      elFitFont.textContent = "24px 仍超限，已清屏";
+      elFitFont.style.color = "#ff8a80";
+      var remain = cur ? Math.max(0, cur.licenseExpiry - now) : 0;
+      elAlert.classList.add("show");
+      elAlert.setAttribute("data-blocked-ids", String(view.blockedId));
+      elAlertText.innerHTML =
+        "字幕 <code>#" + view.blockedId + "</code>「" +
+        escapeHtml(truncate(cur ? cur.text : "", 40)) + "」在当前字幕框内，" +
+        "24–72px 没有能完整排下的字号。请调大字幕框；排下后仅在该条仍处于播出时段" +
+        "且许可有效（剩余约 " + remain.toFixed(1) + "s）时自动恢复。";
+    } else if (view.shownId != null) {
+      elFitFont.textContent = view.fontPx + " px";
+      elFitFont.style.color = "#9dffb0";
+      elAlert.classList.remove("show");
+      elAlert.setAttribute("data-blocked-ids", "");
+    } else {
+      elFitFont.textContent = "—";
+      elFitFont.style.color = "#9fd0ff";
+      elAlert.classList.remove("show");
+      elAlert.setAttribute("data-blocked-ids", "");
+    }
+    if (expiredNote && view.blockedId == null && view.shownId == null) {
+      elExpired.classList.add("show");
+      elExpired.textContent = "字幕 #" + expiredNote.id + "「" +
+        truncate(expiredNote.text, 30) + "」超限清屏期间" + expiredNote.reason +
+        "，调整字幕框也不会恢复。";
+    } else {
+      elExpired.classList.remove("show");
+    }
+  }
+
+  function escapeHtml(t) {
+    return String(t).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function postStatus() {
+    var payload = {
+      box: box,
+      sign: sign,
+      current_id: view.id,
+      shown_id: view.shownId,
+      font_size: view.blockedId != null ? null : view.fontPx,
+      blocked_ids: view.blockedId == null ? [] : [view.blockedId]
+    };
+    fetch("/api/screen/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).catch(function () {});
+  }
+
+  function blockSubtitle(cur, result) {
+    view.fontPx = null;
+    view.shownId = null;
+    view.blockedId = cur.id;
+    elSub.textContent = ""; // 暂时清屏
+    elSub.style.fontSize = "";
+    elBox.dataset.state = "blocked";
+    elBox.dataset.font = "";
+    if (result && result.badToken) {
+      // 长英文单词等不可拆 token：信息已体现在操作区文案中
+    }
+    updatePanel(cur, serverNow());
+    postStatus();
+  }
+
+  /* 按当前框排版当前字幕；geometry 变化与新字幕上屏时调用。 */
+  function attemptFit(cur) {
+    var avail = availableSize();
+    var result = FitLogic.resolve(cur.text, avail.w, avail.h, measurer, view.fontPx);
+    if (result.fontSize == null) {
+      blockSubtitle(cur, result);
+      return;
+    }
+    elSub.textContent = result.lines.join("\n");
+    var px = result.fontSize;
+    elSub.style.fontSize = px + "px";
+
+    // 真实 DOM 排版保险：若 Canvas 度量与实际字形有亚像素出入，逐 px 下探
+    var guard = 0;
+    while (domOverflows(avail) && px > FitLogic.MIN_FONT && guard < 60) {
+      px -= 1;
+      elSub.style.fontSize = px + "px";
+      guard++;
+    }
+    if (domOverflows(avail)) {
+      blockSubtitle(cur, { reason: "dom-overflow" });
+      return;
+    }
+    view.fontPx = px;
+    view.shownId = cur.id;
+    view.blockedId = null;
+    elBox.dataset.state = "shown";
+    elBox.dataset.font = String(px);
+    updatePanel(cur, serverNow());
+    postStatus();
+  }
+
+  function resetView(reason) {
+    if (view.blockedId != null) {
+      var cache = player.cache.get(view.blockedId);
+      expiredNote = {
+        id: view.blockedId,
+        text: cache ? cache.text : "",
+        reason: reason || "已离开播出时段或许可已失效"
+      };
+    }
+    view.id = null;
+    view.fontPx = null;
+    view.shownId = null;
+    view.blockedId = null;
+    elSub.textContent = "";
+    elSub.style.fontSize = "";
+    elBox.dataset.state = "empty";
+    elBox.dataset.font = "";
+    updatePanel(null, serverNow());
+    postStatus();
+  }
+
+  /* 每 100ms 时钟滴答：只处理“当前字幕身份/许可”变化；
+   * 排版只在新字幕上屏或框/窗口变动时重算，避免字号自己跳动。 */
+  function tick() {
+    var now = serverNow();
+    var cur = ScreenLogic.currentSubtitle(player, now); // 许可过期条目就地删除
+    if (!cur) {
+      if (view.id !== null || view.blockedId !== null || view.shownId !== null) {
+        resetView("已离开播出时段或许可已到期");
+      }
+    } else if (cur.id !== view.id) {
+      expiredNote = null;
+      view.id = cur.id;
+      view.fontPx = null; // 每条新字幕重新求最大字号
+      attemptFit(cur);
+    } else if (view.blockedId != null) {
+      updatePanel(cur, now); // 刷新许可剩余秒数
+    }
+
+    elStandby.style.display = (player.broadcastStart === null) ? "flex" : "none";
     var online = !simulatedOffline && lastFetchOk;
     elDot.className = "dot " + (online ? "on" : "off");
     elConn.textContent = simulatedOffline ? "模拟掉线" : (lastFetchOk ? "在线" : "连接失败");
 
-    if (elDebug.style.display !== "none") {
-      var now = serverNow();
+    if (elDebug.style.display === "block") {
       var lines = [
         "elapsed: " + (player.broadcastStart === null ? "-" : (now - player.broadcastStart).toFixed(1) + "s"),
+        "view: id=" + view.id + " shown=" + view.shownId + " blocked=" + view.blockedId +
+          " font=" + view.fontPx,
         "cache:"
       ];
       player.cache.forEach(function (s, id) {
@@ -99,18 +566,170 @@
     }
   }
 
+  /* 框/窗口变动：对“正在播的这一条”走黏滞决策。
+   * 先过 currentSubtitle（时段 + 许可 + 墓碑），保证排得下后也只能在有效时恢复。 */
+  function syncGeometry() {
+    var now = serverNow();
+    var cur = ScreenLogic.currentSubtitle(player, now);
+    if (!cur) {
+      if (view.id !== null || view.blockedId !== null || view.shownId !== null) {
+        resetView("调整字幕框期间该条已离开播出时段或许可失效");
+      }
+      return;
+    }
+    if (cur.id !== view.id) {
+      view.id = cur.id;
+      view.fontPx = null;
+      expiredNote = null;
+    }
+    attemptFit(cur);
+  }
+
+  /* ---------------- 事件绑定 ---------------- */
+  Object.keys(boxInputs).forEach(function (k) {
+    boxInputs[k].addEventListener("input", function () {
+      var old = box;
+      box = readInputsLive(boxInputs, old);
+      positionElements();
+      syncGeometry(); // 实时排版（同步完成，便于自动化断言）
+    });
+    boxInputs[k].addEventListener("change", function () {
+      commitRectFromInputs("box");
+      syncGeometry();
+    });
+  });
+  Object.keys(signInputs).forEach(function (k) {
+    signInputs[k].addEventListener("input", function () {
+      sign = readInputsLive(signInputs, sign);
+      positionElements();
+    });
+    signInputs[k].addEventListener("change", function () { commitRectFromInputs("sign"); });
+  });
+
+  var chkGuides = document.getElementById("chkGuides");
+  chkGuides.checked = prefs.guides;
+  document.body.classList.toggle("guides", prefs.guides);
+  chkGuides.addEventListener("change", function () {
+    document.body.classList.toggle("guides", chkGuides.checked);
+    savePrefs();
+  });
+
+  var panel = document.getElementById("panel");
+  document.getElementById("btnCollapse").onclick = function () {
+    panel.classList.add("collapsed");
+    document.body.classList.add("panel-collapsed");
+    savePrefs();
+  };
+  document.getElementById("btnExpand").onclick = function () {
+    panel.classList.remove("collapsed");
+    document.body.classList.remove("panel-collapsed");
+    savePrefs();
+  };
+  if (prefs.collapsed) {
+    panel.classList.add("collapsed");
+    document.body.classList.add("panel-collapsed");
+  }
+
+  window.addEventListener("resize", syncGeometry);
+  if (window.ResizeObserver) {
+    // 字幕框像素尺寸因任何原因变化（百分比改写、窗口缩放、布局变化）都重排
+    new ResizeObserver(function () { syncGeometry(); }).observe(elBox);
+  }
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(function () { fontCachePx = null; syncGeometry(); });
+    if (document.fonts.addEventListener) {
+      document.fonts.addEventListener("loadingdone", function () {
+        fontCachePx = null; syncGeometry();
+      });
+    }
+  }
+
   btnNet.onclick = function () {
     simulatedOffline = !simulatedOffline;
     btnNet.textContent = simulatedOffline ? "模拟重连" : "模拟掉线";
-    if (!simulatedOffline) prefetch(); // 重连：立即重新预取
+    if (!simulatedOffline) prefetch();
   };
   btnDebug.onclick = function () {
-    elDebug.style.display = (elDebug.style.display === "none") ? "block" : "none";
+    elDebug.style.display = (elDebug.style.display === "none" || elDebug.style.display === "")
+      ? "block" : "none";
   };
 
-  setInterval(prefetch, 1000); // 在线时持续预取未来 5 秒字幕
-  setInterval(render, 100);
+  /* 快速试播：必要时先开播，在当前 elapsed 后 0.4s 插入一条 */
+  document.getElementById("btnTrial").onclick = function () {
+    var msg = document.getElementById("trialMsg");
+    var text = document.getElementById("trialText").value;
+    var dur = clamp(document.getElementById("trialDur").valueAsNumber || 10, 2, 60);
+    msg.style.color = "#ffd479";
+    msg.textContent = "提交中…";
+    function post(url, body) {
+      return fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {})
+      }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); });
+    }
+    fetch("/api/state").then(function (r) { return r.json(); }).then(function (st) {
+      var ready = st.started ? Promise.resolve(st) : post("/api/broadcast/start").then(function () {
+        return fetch("/api/state").then(function (r) { return r.json(); });
+      });
+      return ready.then(function (s2) {
+        var start = Math.max(0, Math.round(((s2.elapsed || 0) + 0.4) * 10) / 10);
+        var end = Math.round((start + dur) * 10) / 10;
+        return post("/api/subtitles", { start: start, end: end, text: text }).then(function (r) {
+          if (!r.ok) { msg.style.color = "#ff8a80"; msg.textContent = r.body.error || "添加失败（可能与现有时段重叠）"; return; }
+          msg.style.color = "#9dffb0";
+          msg.textContent = "已上屏试播 #" + r.body.id + "（" + start + "–" + end + "s）";
+          prefetch();
+        });
+      });
+    }).catch(function () {
+      msg.style.color = "#ff8a80";
+      msg.textContent = "请求失败：服务是否已启动？";
+    });
+  };
+
+  /* 测试/自动化与控制台调试钩子 */
+  window.SubtitleScreen = {
+    player: player,
+    get box() { return box; },
+    get sign() { return sign; },
+    get view() {
+      return {
+        id: view.id, fontPx: view.fontPx, shownId: view.shownId,
+        blockedId: view.blockedId, state: elBox.dataset.state,
+        available: availableSize()
+      };
+    },
+    setBox: function (patch) {
+      box = normRect(Object.assign({}, box, patch), DEFAULT_BOX);
+      writeInputs(boxInputs, box);
+      positionElements();
+      savePrefs();
+      syncGeometry();
+      return box;
+    },
+    setSign: function (patch) {
+      sign = normRect(Object.assign({}, sign, patch), DEFAULT_SIGN);
+      writeInputs(signInputs, sign);
+      positionElements();
+      savePrefs();
+      return sign;
+    },
+    fitNow: syncGeometry,
+    tick: tick,
+    serverNow: serverNow,
+    measurer: measurer
+  };
+
+  /* ---------------- 启动 ---------------- */
+  writeInputs(boxInputs, box);
+  writeInputs(signInputs, sign);
+  positionElements();
+  setInterval(prefetch, 1000);
+  setInterval(tick, 100);
+  setInterval(postStatus, 2000); // 心跳：导播页据此知道操作区在线
   prefetch();
+  tick();
 })();
 </script>
 </body>

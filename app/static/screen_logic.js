@@ -34,8 +34,16 @@
     }
     var subs = resp.subtitles || [];
     for (var j = 0; j < subs.length; j++) {
-      var s = subs[j];
-      if (player.tombstones.has(s.id)) continue; // 晚到响应不能复活已撤下字幕
+      var raw = subs[j];
+      if (player.tombstones.has(raw.id)) continue; // 晚到响应不能复活已撤下字幕
+      // 兼容服务端线上的 snake_case(license_expiry) 与测试/旧版 camelCase
+      var s = raw;
+      if (s.licenseExpiry == null && raw.license_expiry != null) {
+        s = {
+          id: raw.id, text: raw.text, start: raw.start, end: raw.end,
+          licenseExpiry: raw.license_expiry
+        };
+      }
       var old = player.cache.get(s.id);
       if (old && old.licenseExpiry > s.licenseExpiry) continue; // 晚到的旧响应不缩短已有许可
       player.cache.set(s.id, s);

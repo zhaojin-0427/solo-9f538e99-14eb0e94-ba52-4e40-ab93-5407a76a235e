@@ -32,7 +32,34 @@ state = {
     "next_id": 1,
     "events": [],              # 导播页事件日志（最多保留 100 条）
     "last_prefetch_at": None,  # 最近一次预取时刻，用于推断投屏在线
+    "screen_status": None,     # 投屏页上报的字幕框/排版/超限状态
 }
+
+# 投屏页可上报的字幕框百分比字段
+_BOX_KEYS = ("x", "y", "w", "h")
+
+
+def _pct(v):
+    """校验窗口百分比：[0,100] 内的有限数值，否则 None。"""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    if v != v or v in (float("inf"), float("-inf")) or not (0.0 <= v <= 100.0):
+        return None
+    return round(v, 2)
+
+
+def _as_id_list(v, limit=20):
+    if not isinstance(v, list):
+        return []
+    out = []
+    for x in v[:limit]:
+        try:
+            out.append(int(x))
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
 def _now():
@@ -180,8 +207,55 @@ def reset():
         state["next_id"] = 1
         state["events"] = []
         state["last_prefetch_at"] = None
+        state["screen_status"] = None
         _log("已重置")
         return jsonify({"ok": True})
+
+
+@app.post("/api/screen/status")
+def post_screen_status():
+    """投屏页上报字幕框几何与排版/超限状态（用于导播操作区标出超限字幕）。
+
+    上报是尽力而为的展示辅助：播出时段、许可与撤下语义仍完全由
+    /api/prefetch 与投屏端 ScreenLogic 决定，本接口不改变播出状态。
+    """
+    data = request.get_json(silent=True) or {}
+    box_in = data.get("box") if isinstance(data.get("box"), dict) else {}
+    box = {k: _pct(box_in.get(k)) for k in _BOX_KEYS}
+    sign_in = data.get("sign") if isinstance(data.get("sign"), dict) else {}
+    sign = {k: _pct(sign_in.get(k)) for k in _BOX_KEYS}
+
+    def opt_int(key):
+        try:
+            return int(data[key])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    font_size = opt_int("font_size")
+    if font_size is not None and not (8 <= font_size <= 200):
+        font_size = None
+    blocked_ids = _as_id_list(data.get("blocked_ids"))
+    payload = {
+        "at": _now(),
+        "box": box if all(box[k] is not None for k in _BOX_KEYS) else None,
+        "sign": sign if all(sign[k] is not None for k in _BOX_KEYS) else None,
+        "current_id": opt_int("current_id"),
+        "shown_id": opt_int("shown_id"),
+        "font_size": font_size,
+        "blocked_ids": blocked_ids,
+    }
+    with lock:
+        old = state["screen_status"] or {}
+        old_blocked = set(old.get("blocked_ids") or [])
+        state["screen_status"] = payload
+        for sid in blocked_ids:
+            if sid not in old_blocked:
+                sub = state["subtitles"].get(sid)
+                preview = f"：{sub['text'][:24]}" if sub else ""
+                _log(f"投屏端报告字幕 #{sid}{preview} 在当前字幕框内 24px 仍排不下，已暂时清屏")
+        for sid in old_blocked - set(blocked_ids):
+            _log(f"投屏端报告字幕 #{sid} 超限状态解除（排下恢复，或时段/许可已失效）")
+    return jsonify({"ok": True})
 
 
 # ---------------- 投屏接口 ----------------
@@ -232,11 +306,17 @@ def get_state():
         bs = state["broadcast_start"]
         elapsed = None if bs is None else now - bs
         last = state["last_prefetch_at"]
+        ss = state["screen_status"]
+        screen_status = None
+        if ss is not None:
+            screen_status = dict(ss)
+            screen_status["age"] = round(now - ss["at"], 1)
         return jsonify({
             "now": now,
             "started": bs is not None,
             "elapsed": elapsed,
             "screen_online": bool(last is not None and now - last < SCREEN_ONLINE_TTL),
+            "screen_status": screen_status,
             "subtitles": [_public(s, now, elapsed) for s in state["subtitles"].values()],
             "events": list(reversed(state["events"][-15:])),
         })

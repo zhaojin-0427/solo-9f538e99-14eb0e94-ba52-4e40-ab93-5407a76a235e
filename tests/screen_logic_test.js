@@ -52,5 +52,15 @@ function check(name, cond) {
   check("未开播不显示", L.currentSubtitle(p, 1001) === null);
 }
 
+// E. 真实线上字段为 snake_case license_expiry：必须能识别并在到期后清屏
+{
+  const p = L.createPlayer();
+  L.applyPrefetch(p, { started: true, now: 1000, elapsed: 0, revoked: [],
+    subtitles: [{ id: 9, text: "线", start: 0, end: 30, license_expiry: 1005 }] });
+  check("snake_case 许可期内显示", (L.currentSubtitle(p, 1003) || {}).text === "线");
+  check("snake_case 许可到期即清屏", L.currentSubtitle(p, 1005.5) === null);
+  check("到期条目已移除", p.cache.size === 0);
+}
+
 console.log(failed ? `== ${failed} 项失败 ==` : "== 全部通过 ==");
 process.exit(failed ? 1 : 0);
